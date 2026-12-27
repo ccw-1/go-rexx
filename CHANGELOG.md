@@ -2,6 +2,15 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.1
+
+### Fixed
+
+- The AMODE 31 call thunk (`internal/zsys.call31`) now saves and restores the
+  Go `g`, `R14`, and `R15` state in the per-call DSA instead of package-global
+  save variables. This removes the shared mutable state and preserves
+  sequential and per-session isolation.
+
 ## 0.2.0
 
 ### Added

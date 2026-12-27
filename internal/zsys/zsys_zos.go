@@ -162,13 +162,6 @@ func (p *Module) CallModule31(r0, r1 uintptr) uintptr {
 	return call31(p.Entry, r0, r1, uintptr(p.R13))
 }
 
-// callSaveBlock, savedR7, and savedRC hold the full 64-bit register state
-// across a 31-bit OS-linkage call. Some AMODE 31 services do not preserve all
-// registers in a way that is safe for Go's AMODE 64 register state.
-var callSaveBlock [16]uintptr
-var savedR7 uintptr
-var savedRC uintptr
-
 // NewDSA allocates a 31-bit call save area.
 func NewDSA() unsafe.Pointer { return Malloc31(192) }
 

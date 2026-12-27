@@ -24,22 +24,28 @@ TEXT ·svc9(SB), NOSPLIT|NOFRAME, $0
 	RET
 
 TEXT ·call31(SB), NOSPLIT|NOFRAME, $0
-	MOVD R7, ·savedR7(SB)
-	MOVD $·callSaveBlock(SB), R7
-	STMG R0, R15, 0(R7)
-	MOVD entry+0(FP), R7
-	MOVD dsa+24(FP), R6
+	// Save the Go state in the per-call 31-bit DSA, not in package globals.
+	// DSA layout: 0..71 standard save area, 72..131 high halves of R14..R12,
+	// 144 old g (R13), 152 old R14, 160 old R15, 168 return code.
+	MOVD dsa+24(FP), R7
+	MOVD g, 144(R7)
+	MOVD R14, 152(R7)
+	MOVD R15, 160(R7)
 	MOVD r0+8(FP), R0
 	MOVD r1+16(FP), R1
-	MOVD R6, g
-	MOVD R7, R15
+	MOVD entry+0(FP), R6
+	MOVD R7, g
+	MOVD R6, R15
+	BYTE $0xEB; BYTE $0xEC; BYTE $0xD0; BYTE $0x48; BYTE $0x00; BYTE $0x26
 	BYTE $0x01; BYTE $0x0D
 	BYTE $0x0D; BYTE $0xEF
 	BYTE $0x01; BYTE $0x0E
-	MOVD R15, ·savedRC(SB)
-	MOVD $·callSaveBlock(SB), R7
-	LMG 0(R7), R0, R15
-	MOVD ·savedRC(SB), R7
+	BYTE $0xEB; BYTE $0xEC; BYTE $0xD0; BYTE $0x48; BYTE $0x00; BYTE $0x96
+	MOVD R15, 168(g)
+	MOVD 160(g), R15
+	MOVD 152(g), R14
+	MOVD 168(g), R7
 	MOVD R7, rc+32(FP)
-	MOVD ·savedR7(SB), R7
+	MOVD 144(g), R7
+	MOVD R7, g
 	RET
