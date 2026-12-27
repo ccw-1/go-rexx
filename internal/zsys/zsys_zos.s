@@ -1,0 +1,45 @@
+#include "textflag.h"
+
+TEXT ·svc8(SB), NOSPLIT|NOFRAME, $0
+	MOVD r0+0(FP), R0
+	MOVD r1+8(FP), R1
+	MOVD R15, R2
+	BYTE $0x0A
+	BYTE $0x08
+	MOVD R15, R3
+	MOVD R2, R15
+	MOVD R0, rr0+16(FP)
+	MOVD R1, rr1+24(FP)
+	MOVD R3, rr15+32(FP)
+	RET
+
+TEXT ·svc9(SB), NOSPLIT|NOFRAME, $0
+	MOVD name+0(FP), R0
+	MOVD R15, R2
+	BYTE $0x0A
+	BYTE $0x09
+	MOVD R15, R3
+	MOVD R2, R15
+	MOVD R3, r15+8(FP)
+	RET
+
+TEXT ·call31(SB), NOSPLIT|NOFRAME, $0
+	MOVD R7, ·savedR7(SB)
+	MOVD $·callSaveBlock(SB), R7
+	STMG R0, R15, 0(R7)
+	MOVD entry+0(FP), R7
+	MOVD dsa+24(FP), R6
+	MOVD r0+8(FP), R0
+	MOVD r1+16(FP), R1
+	MOVD R6, g
+	MOVD R7, R15
+	BYTE $0x01; BYTE $0x0D
+	BYTE $0x0D; BYTE $0xEF
+	BYTE $0x01; BYTE $0x0E
+	MOVD R15, ·savedRC(SB)
+	MOVD $·callSaveBlock(SB), R7
+	LMG 0(R7), R0, R15
+	MOVD ·savedRC(SB), R7
+	MOVD R7, rc+32(FP)
+	MOVD ·savedR7(SB), R7
+	RET

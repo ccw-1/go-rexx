@@ -1,0 +1,102 @@
+//go:build zos
+
+package rexx
+
+import (
+	"os"
+	"testing"
+)
+
+var testSession *Session
+
+func TestMain(m *testing.M) {
+	s, err := New(Options{Host: "TSO"})
+	if err != nil {
+		println("New failed:", err.Error())
+		os.Exit(1)
+	}
+	testSession = s
+	code := m.Run()
+	s.Close()
+	os.Exit(code)
+}
+
+func TestRunArithmetic(t *testing.T) {
+	res, err := testSession.Run("/* REXX */\nx = 6 * 7\nreturn x\n", "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Value != "42" || !res.HasValue {
+		t.Fatalf("Result = %+v, want value 42", res)
+	}
+}
+
+func TestAddressTSO(t *testing.T) {
+	src := "/* REXX */\n" +
+		"address tso \"alloc f(gorxdd) dummy\"\n" +
+		"r = rc\n" +
+		"address tso \"free f(gorxdd)\"\n" +
+		"return r\n"
+	res, err := testSession.Run(src, "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Value != "0" {
+		t.Fatalf("ALLOCATE RC = %q, want 0", res.Value)
+	}
+}
+
+func TestExecVarsCapture(t *testing.T) {
+	res, err := testSession.Exec("y = x * 2\nreturn y\n", RunOptions{
+		Vars:    map[string]string{"X": "21"},
+		Capture: []string{"Y"},
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Value != "42" { // 21 * 2
+		t.Fatalf("Value = %q, want 42", res.Value)
+	}
+	if res.Vars["Y"] != "42" {
+		t.Fatalf("Vars[Y] = %q, want 42", res.Vars["Y"])
+	}
+}
+
+func TestExecStringResult(t *testing.T) {
+	res, err := testSession.Exec("return 'hello string'\n", RunOptions{})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Value != "hello string" || !res.HasValue {
+		t.Fatalf("Result = %+v, want hello string", res)
+	}
+}
+
+func TestVarAccessNeedsActiveExec(t *testing.T) {
+	_, _, err := testSession.VarFetch("X")
+	if err == nil {
+		t.Fatal("VarFetch after IRXEXEC succeeded, want RC -1")
+	}
+}
+
+func TestExecCaptureUnset(t *testing.T) {
+	res, err := testSession.Exec("return 'ok'\n", RunOptions{Capture: []string{"NO_SUCH_VAR"}})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if _, ok := res.Vars["NO_SUCH_VAR"]; ok {
+		t.Fatalf("unset variable was captured: %v", res.Vars)
+	}
+}
+
+func TestExecCaptureStem(t *testing.T) {
+	src := "A.0 = 2\nA.1 = 'one'\nA.2 = 'two'\nreturn 'ok'\n"
+	res, err := testSession.Exec(src, RunOptions{CaptureStems: []string{"A"}})
+	if err != nil {
+		t.Fatalf("Exec stem: %v", err)
+	}
+	got := res.Stems["A"]
+	if len(got) != 2 || got[0] != "one" || got[1] != "two" {
+		t.Fatalf("Stems[A] = %#v, want [one two]", got)
+	}
+}

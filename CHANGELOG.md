@@ -1,0 +1,54 @@
+# Changelog
+
+This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
+
+## 0.2.0
+
+### Added
+
+- `RunOptions.CaptureStems` captures REXX stems such as `JNAME.` into
+  `Result.Stems`. The wrapper reads `stem.0` for the count and `stem.1` through
+  `stem.n` for the values.
+- `cmd/experiment` runs the SDSF active job query with `ISFCALLS('ON')`,
+  `ADDRESS SDSF 'ISFEXEC DA'`, and `CaptureStems` for `JNAME`, `JOBID`,
+  `OWNERID`, and `CPUPR`, then prints the rows from Go with no REXX `SAY`.
+
+### Changed
+
+- The example uses the SDSF `DA` column variable `CPUPR` for the CPU% column.
+  `CPU%` is a panel title, not a valid REXX variable name.
+
+## 0.1.0
+
+First release.
+
+### Added
+
+- `rexx.New` creates a TSO/E environment with `IKJTSOEV`, locates the REXX
+  environment with `IRXINIT FINDENVB`, and loads `IRXEXEC` and `IRXEXCOM`.
+- `Session.Run` executes in-memory REXX in TSO command mode with an EBCDIC
+  `INSTBLK`, `EVALBLOCK` result handling, and `SUBCOM TSO`.
+- `Session.Exec` supports subroutine, function, and command invocation,
+  initial variables with `RunOptions.Vars`, and captured variables with
+  `RunOptions.Capture`.
+- `VarFetch`, `VarSet`, `VarDrop`, and `VarList` wrap `IRXEXCOM` `SHVBLOCK`
+  requests for callbacks where a REXX exec is active and enabled for variable
+  access.
+- `internal/zsys` provides SVC 8/9 module loading, below-the-bar allocation,
+  EBCDIC conversion, and the AMODE 31 call thunk with full 64-bit register save
+  and restore.
+- `cmd/experiment` demonstrates in-memory execution, `ADDRESS TSO`, variables,
+  and `SAY` capture through `OUTTRAP` around a temporary second REXX exec.
+- Requires Go 1.27 or later on z/OS for the register ABI (REGABI).
+
+### Known limits
+
+- `VarFetch`, `VarSet`, `VarDrop`, and `VarList` require an active REXX exec
+  that is enabled for variable access. Calling them after `IRXEXEC` returns
+  fails with RC -1.
+- `RunOptions.Capture` uses a generated REXX wrapper. A user `EXIT` skips
+  capture, and `PROCEDURE` inside user code can hide variables from the
+  wrapper.
+- Results larger than the 65536 byte `EVALBLOCK` return an error until the
+  `IRXRLT` path is added.
+- One `Session` per address space.
