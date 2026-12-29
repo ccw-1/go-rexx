@@ -234,24 +234,32 @@ requested stem such as `JNAME.`, the generated wrapper reads `JNAME.0`, loops
 from 1 through that count, and appends `length:value` fields for each row.
 `parseCapture` returns the values in index order.
 
-The SDSF demo in `cmd/experiment` uses this for the active job query:
+The SDSF demo in `cmd/experiment` reads the system log:
 
 * `ISFCALLS('ON')` adds the SDSF host command environment.
-* `ISFPREFIX = '*'` and `ISFOWNER = '*'` select all jobs.
-* `ADDRESS SDSF 'ISFEXEC DA'` populates column stems such as `JNAME`, `JOBID`,
-  `OWNERID`, and `CPUPR`.
+* Go sets `ISFLINELIM` and `ISFSCROLLTYPE='BOT'` through `RunOptions.Vars` to
+  request the last 15 lines of today's log.
+* `ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'` fills the `ISFLINE` stem
+  with log records and the `ISFWTOR` stem with outstanding WTORs.
 * `ISFCALLS('OFF')` removes the SDSF host command environment.
 * The source uses `RETURN` instead of `EXIT`, so the wrapper still runs its
   capture code after the user subroutine returns.
-* Go prints the rows from the captured stems.
+* Go prints the first and last line timestamps, the captured lines, and any
+  WTORs.
 
-The CPU% column variable is `CPUPR`, per the SDSF User's Guide DA variable
-table. `CPU%` is the panel title. The `%` character is not a valid REXX symbol
-character.
+The REXX interface for the LOG and ULOG panels is the `ISFLOG` host command,
+not `ISFEXEC LOG`. `ISFEXEC LOG` returns RC 8 and `ISFMSG`
+`NOT VALID WHEN REXX`. The 2023 SDSF Guide and Reference chapter on REXX
+documents `ISFLOG ALLOC` and `ISFLOG READ` with `TYPE(SYSLOG)` or
+`TYPE(OPERLOG)`, plus `ISFLINELIM`, `ISFFIND`, `ISFSCROLLTYPE`,
+`ISFLOGSTARTDATE`, `ISFLOGSTARTTIME`, `ISFLOGSTOPDATE`, and
+`ISFLOGSTOPTIME`.
 
-On pok56 the demo reports 92 active job rows and prints the header
-`JOBNAME JOBID OWNERID CPU%` followed by the first ten rows and any additional
-rows whose job name starts with `JES`.
+On pok56 the demo returns RC 4 with valid `ISFLINE` rows, so the example
+treats data in the stems as success and prints `ISFMSG` when the stem is
+empty. The same probe confirmed `ISFFIND='IEF'` with
+`ISFSCROLLTYPE='FINDNEXT'` starts the returned data at a matching record,
+and the `(WTOR)` option fills `ISFWTOR`.
 
 ## Capturing SAY output
 

@@ -131,18 +131,74 @@ trapped lines.
 and each release has a Git tag `vX.Y.Z`. See `CHANGELOG.md`.
 
 
-## SDSF example
+## System log example with SDSF
 
-`cmd/experiment` also runs an SDSF active job query with no REXX `SAY`. The
-REXX source enables the host environment with `ISFCALLS('ON')`, runs
-`ADDRESS SDSF 'ISFEXEC DA'`, and returns the row count. `Exec` captures the
-`JNAME`, `JOBID`, `OWNERID`, and `CPUPR` stems into `Result.Stems`, and Go
-prints the table. Use `RETURN` rather than `EXIT` in a source that uses
-`Capture` or `CaptureStems`, because the generated wrapper calls the user
-source as a subroutine.
+The following function reads the end of today's z/OS system log through SDSF
+with no REXX `SAY`. It uses `strings` in addition to the imports in the Quick
+start.
 
-`CPUPR` is the DA panel variable for the CPU% column. `CPU%` is a panel title
-and is not a valid REXX variable name.
+```go
+func readSystemLog(s *rexx.Session) {
+	res, err := s.Exec(`/* REXX - Read the system log via SDSF */
+rc = ISFCALLS('ON')
+if rc <> 0 then RETURN rc
+ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'
+sdsfrc = rc
+msg = ISFMSG
+r = ISFCALLS('OFF')
+RETURN sdsfrc
+`, rexx.RunOptions{
+		Vars: map[string]string{
+			"ISFLINELIM":    "15",
+			"ISFSCROLLTYPE": "BOT",
+		},
+		Capture: []string{
+			"MSG",
+			"ISFFIRSTLINEDATE", "ISFFIRSTLINETIME",
+			"ISFLASTLINEDATE", "ISFLASTLINETIME",
+		},
+		CaptureStems: []string{"ISFLINE", "ISFWTOR"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	lines := res.Stems["ISFLINE"]
+	if len(lines) == 0 {
+		fmt.Printf("SYSLOG: RC=%s ISFMSG=%q\n", res.Value, res.Vars["MSG"])
+		return
+	}
+	fmt.Printf("SYSLOG: RC=%s lines=%d %s %s to %s %s\n",
+		res.Value, len(lines),
+		res.Vars["ISFFIRSTLINEDATE"], res.Vars["ISFFIRSTLINETIME"],
+		res.Vars["ISFLASTLINEDATE"], res.Vars["ISFLASTLINETIME"])
+	for i, line := range lines {
+		fmt.Printf("%3d %s\n", i+1, strings.TrimRight(line, " "))
+	}
+	for i, wtor := range res.Stems["ISFWTOR"] {
+		fmt.Printf("WTOR %3d %s\n", i+1, strings.TrimRight(wtor, " "))
+	}
+}
+```
+
+The REXX source enables the host environment with `ISFCALLS('ON')`, runs
+`ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'`, and returns the SDSF return
+code. Go passes `ISFLINELIM` and `ISFSCROLLTYPE` through `RunOptions.Vars`.
+SDSF returns the log records in the `ISFLINE` stem and outstanding WTORs in
+the `ISFWTOR` stem. `Exec` captures both stems with `CaptureStems`, captures
+`ISFMSG` and the first and last line metadata with `Capture`, and Go prints
+the summary, the final 15 lines, and any WTORs. `cmd/experiment` runs the same
+call.
+
+Use `ISFLOG`, not `ISFEXEC LOG`, for the log panels. `ISFEXEC LOG` returns
+RC 8 and `ISFMSG` `NOT VALID WHEN REXX`. Other `ISFLOG` controls include
+`ISFLOGSTARTDATE`, `ISFLOGSTARTTIME`, `ISFLOGSTOPDATE`, `ISFLOGSTOPTIME`,
+and `ISFFIND` with `ISFSCROLLTYPE='FINDNEXT'`. `ISFLOG READ` can return
+RC 4 with valid `ISFLINE` data, so check the stem and `ISFMSG` rather than
+requiring RC 0.
+
+Use `RETURN` rather than `EXIT` in a source that uses `Capture` or
+`CaptureStems`, because the generated wrapper calls the user source as a
+subroutine.
 
 
 ## Files

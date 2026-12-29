@@ -54,56 +54,53 @@ func demoSayCapture(s *rexx.Session) {
 	}
 }
 
-func demoSDSF(s *rexx.Session) {
-	// The REXX source returns the row count and leaves the SDSF column data in
-	// REXX stems. It uses RETURN rather than EXIT so the generated wrapper can
-	// capture the stems after the subroutine finishes. CPUPR is the DA panel
-	// variable for the CPU% column.
-	src := `/* REXX - Query active jobs via ADDRESS SDSF */
+func demoSDSFLog(s *rexx.Session) {
+	// ISFLOG is the REXX interface to the SDSF LOG panel. ISFEXEC LOG is not
+	// valid in REXX: it returns RC 8 with ISFMSG "NOT VALID WHEN REXX".
+	// ISFLINELIM and ISFSCROLLTYPE come from Go through RunOptions.Vars.
+	// ISFLINE receives one entry per log line, and the (WTOR) option puts
+	// outstanding WTORs in ISFWTOR.
+	src := `/* REXX - Read the system log via ADDRESS SDSF ISFLOG */
 rc = ISFCALLS('ON')
-if rc <> 0 then
-   RETURN rc
-ISFPREFIX = '*'
-ISFOWNER  = '*'
-ADDRESS SDSF 'ISFEXEC DA'
+if rc <> 0 then RETURN rc
+ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'
 sdsfrc = rc
-rows = JNAME.0
-if sdsfrc <> 0 then do
-   CALL ISFCALLS 'OFF'
-   RETURN sdsfrc
-end
-rc = ISFCALLS('OFF')
-RETURN rows
+msg = ISFMSG
+r = ISFCALLS('OFF')
+RETURN sdsfrc
 `
 	res, err := s.Exec(src, rexx.RunOptions{
-		Capture:      []string{"ISFMSG"},
-		CaptureStems: []string{"JNAME", "JOBID", "OWNERID", "CPUPR"},
+		Vars: map[string]string{
+			"ISFLINELIM":    "15",
+			"ISFSCROLLTYPE": "BOT",
+		},
+		Capture: []string{
+			"MSG",
+			"ISFFIRSTLINEDATE", "ISFFIRSTLINETIME", "ISFFIRSTLINEJOBID",
+			"ISFLASTLINEDATE", "ISFLASTLINETIME", "ISFLASTLINEJOBID",
+		},
+		CaptureStems: []string{"ISFLINE", "ISFWTOR"},
 	})
 	if err != nil {
-		fmt.Printf("SDSF query error: %v\n", err)
+		fmt.Printf("SDSF log error: %v\n", err)
 		return
 	}
-	jname := res.Stems["JNAME"]
-	jobid := res.Stems["JOBID"]
-	owner := res.Stems["OWNERID"]
-	cpup := res.Stems["CPUPR"]
-	if len(jname) == 0 {
-		fmt.Printf("SDSF active jobs: rows=%s ISFMSG=%s\n", res.Value, res.Vars["ISFMSG"])
+	lines := res.Stems["ISFLINE"]
+	if len(lines) == 0 {
+		fmt.Printf("SDSF system log: RC=%s ISFMSG=%q\n", res.Value, res.Vars["MSG"])
 		return
 	}
-	fmt.Printf("SDSF active jobs: rows=%d\n", len(jname))
-	fmt.Printf("%-8s %-8s %-8s %6s\n", "JOBNAME", "JOBID", "OWNERID", "CPU%")
-	at := func(v []string, i int) string {
-		if i < len(v) {
-			return strings.TrimSpace(v[i])
-		}
-		return ""
+	fmt.Printf("SDSF system log: RC=%s lines=%d %s %s to %s %s\n",
+		res.Value, len(lines),
+		res.Vars["ISFFIRSTLINEDATE"], res.Vars["ISFFIRSTLINETIME"],
+		res.Vars["ISFLASTLINEDATE"], res.Vars["ISFLASTLINETIME"])
+	for i, line := range lines {
+		fmt.Printf("%3d %s\n", i+1, strings.TrimRight(line, " "))
 	}
-	for i := 0; i < len(jname); i++ {
-		name := at(jname, i)
-		if strings.HasPrefix(name, "JES") || i < 10 {
-			fmt.Printf("%-8s %-8s %-8s %6s\n",
-				name, at(jobid, i), at(owner, i), at(cpup, i))
+	if wtors := res.Stems["ISFWTOR"]; len(wtors) > 0 {
+		fmt.Printf("SDSF WTORs: %d\n", len(wtors))
+		for i, w := range wtors {
+			fmt.Printf("%3d %s\n", i+1, strings.TrimRight(w, " "))
 		}
 	}
 }
@@ -153,7 +150,7 @@ func main() {
 	fmt.Printf("Exec string: %+v err=%v\n", res4, err4)
 
 	demoSayCapture(s)
-	demoSDSF(s)
+	demoSDSFLog(s)
 
 	fmt.Println("done")
 }

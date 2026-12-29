@@ -2,6 +2,17 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.2
+
+### Changed
+
+- `cmd/experiment` now reads the z/OS system log through the SDSF `ISFLOG`
+  host command with `ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'`. It
+  passes `ISFLINELIM` and `ISFSCROLLTYPE` from Go, captures the `ISFLINE`
+  and `ISFWTOR` stems, and prints the log lines and WTORs from Go.
+- The README system log example documents that `ISFEXEC LOG` is not valid in
+  REXX and that `ISFLOG` is the log panel interface.
+
 ## 0.2.1
 
 ### Fixed

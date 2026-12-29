@@ -55,9 +55,9 @@ type RunOptions struct {
 	Capture []string
 	// CaptureStems lists REXX stems to read after the user source completes.
 	// Give the stem name with or without the trailing period, for example
-	// "JNAME" or "JNAME.". The wrapper reads the count from JNAME.0 and the
-	// values from JNAME.1 through JNAME.n. Result.Stems holds the values in
-	// index order.
+	// "ISFLINE" or "ISFLINE.". The wrapper reads the count from ISFLINE.0 and
+	// the values from ISFLINE.1 through ISFLINE.n. Result.Stems holds the
+	// values in index order.
 	CaptureStems []string
 }
 
