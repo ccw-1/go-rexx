@@ -320,7 +320,7 @@ func (s *Session) call31(entry, r1 uintptr) uintptr {
 // Run executes an in-memory REXX exec in ADDRESS TSO command mode. arg is the
 // single command argument string; pass "" for no argument.
 func (s *Session) Run(source, arg string) (Result, error) {
-	return s.execSource(source, arg, irxExecFlagsCommand|irxExecFlagsExtendedRC)
+	return s.execSource(source, arg, irxExecFlagsCommand|irxExecFlagsExtendedRC, 0)
 }
 
 // Exec runs an in-memory REXX exec with options for invocation mode, initial
@@ -351,13 +351,13 @@ func (s *Session) Exec(source string, opts RunOptions) (Result, error) {
 		}
 	}
 	if len(opts.Vars) == 0 && len(opts.Capture) == 0 && len(opts.CaptureStems) == 0 {
-		return s.execSource(source, opts.Arg, flags)
+		return s.execSource(source, opts.Arg, flags, opts.ResultSize)
 	}
 	if opts.Invoke == InvokeCommand {
 		return Result{}, &Error{Op: "Exec", Msg: "InvokeCommand cannot be combined with Vars, Capture, or CaptureStems; the wrapper returns a non-numeric string"}
 	}
 	wrapped, specs := wrapSource(source, opts.Vars, opts.Capture, opts.CaptureStems)
-	res, err := s.execSource(wrapped, opts.Arg, flags)
+	res, err := s.execSource(wrapped, opts.Arg, flags, opts.ResultSize)
 	if err != nil {
 		return res, err
 	}
@@ -593,11 +593,28 @@ func parseCapture(payload string, specs []captureSpec) (map[string]string, map[s
 	return vars, stems, true
 }
 
-func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
+// evalBlockSize returns the EVALBLOCK size for a ResultSize option: the
+// default for zero, otherwise the value rounded up to a multiple of 8.
+func evalBlockSize(n int) (int, error) {
+	const maxSize = 0x7ffffff0
+	switch {
+	case n == 0:
+		return defaultEvalBlkSize, nil
+	case n < 0 || n > maxSize:
+		return 0, &Error{Op: "Exec", Msg: fmt.Sprintf("invalid ResultSize %d", n)}
+	}
+	return (n + 7) &^ 7, nil
+}
+
+func (s *Session) execSource(source, arg string, flags uint32, resultSize int) (Result, error) {
 	rexxMu.Lock()
 	defer rexxMu.Unlock()
 	if s.closed {
 		return Result{}, errClosed
+	}
+	evalSize, err := evalBlockSize(resultSize)
+	if err != nil {
+		return Result{}, err
 	}
 	// Convert source lines to EBCDIC records below the 2GB line.
 	src := strings.ReplaceAll(source, "\r\n", "\n")
@@ -688,13 +705,13 @@ func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
 	}
 
 	// EVALBLOCK: header + data, EVSIZE in doublewords.
-	eval := zsys.Malloc31(defaultEvalBlkSize)
+	eval := zsys.Malloc31(evalSize)
 	if eval == nil {
-		return Result{}, fmt.Errorf("rexx: cannot allocate EVALBLOCK")
+		return Result{}, fmt.Errorf("rexx: cannot allocate %d byte EVALBLOCK", evalSize)
 	}
 	defer zsys.Free(eval)
 	put32(eval, 0, 0)
-	put32(eval, 4, uint32(defaultEvalBlkSize/8))
+	put32(eval, 4, uint32(evalSize/8))
 	put32(eval, 8, 0)
 	put32(eval, 12, 0)
 
@@ -772,7 +789,8 @@ func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
 		res.HasValue = false
 	case evlen < 0:
 		return res, &Error{Op: "IRXEXEC", RC: rc,
-			Msg: fmt.Sprintf("result requires %d bytes, EVALBLOCK too small", -evlen)}
+			Msg: fmt.Sprintf("result needs %d bytes but the EVALBLOCK holds %d; set RunOptions.ResultSize to at least %d",
+				-int64(evlen), evalSize-evalBlkHeaderLen, -int64(evlen)+evalBlkHeaderLen)}
 	default:
 		data := unsafe.Slice((*byte)(eval), evalBlkHeaderLen+int(evlen))[evalBlkHeaderLen:]
 		res.Value = ascii(data)

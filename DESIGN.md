@@ -129,8 +129,9 @@ thread and call `ThreadEbcdicMode` around that C call, then restore ASCII mode.
    * offset 112 and 116: extended name pointer and length = 0.
 4. Build the IRXEXEC argument vector with address and length pairs followed by
    `X'FFFFFFFFFFFFFFFF'`.
-5. Allocate an EVALBLOCK of 65536 bytes. Store `EVSIZE` in doublewords (8192)
-   and `EVLEN` as zero.
+5. Allocate an EVALBLOCK of `RunOptions.ResultSize` bytes, 65536 by default,
+   rounded up to a multiple of 8. Store `EVSIZE` in doublewords (8192 for the
+   default) and `EVLEN` as zero.
 
 The IRXEXEC parameter list has 10 pointers. The high bit of the last pointer is
 set to 1. Parameters are:
@@ -154,8 +155,9 @@ in the EVALBLOCK, and the Go API reports it as an error with `SyntaxError`.
 When `EVLEN` is `X'80000000'`, the exec returned no result. A non negative
 `EVLEN` gives the length of the EBCDIC result in `EVDATA` at offset 16.
 A negative `EVLEN` reports the required size. The current code returns an
-error for a result larger than the 65536 byte block; a follow up can call
-`IRXRLT` with a larger block.
+error that names the `ResultSize` to use when the result does not fit. A
+follow up can call `IRXRLT` to fetch an oversized result without a larger
+block.
 
 ## Variable access
 

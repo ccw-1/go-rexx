@@ -5,9 +5,19 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/ccw-1/go-rexx"
+)
+
+// logLines is how many of the latest SYSLOG lines the SDSF demo reads. Each
+// captured line costs its text plus a 4 byte length prefix, so ResultSize
+// grows with logLines. Without a large enough ResultSize, Exec fails once the
+// capture payload passes the 64 KB default.
+const (
+	logLines     = 15
+	bytesPerLine = 260
 )
 
 func demoSayCapture(s *rexx.Session) {
@@ -71,7 +81,7 @@ RETURN sdsfrc
 `
 	res, err := s.Exec(src, rexx.RunOptions{
 		Vars: map[string]string{
-			"ISFLINELIM":    "15",
+			"ISFLINELIM":    strconv.Itoa(logLines),
 			"ISFSCROLLTYPE": "BOT",
 		},
 		Capture: []string{
@@ -80,6 +90,7 @@ RETURN sdsfrc
 			"ISFLASTLINEDATE", "ISFLASTLINETIME", "ISFLASTLINEJOBID",
 		},
 		CaptureStems: []string{"ISFLINE", "ISFWTOR"},
+		ResultSize:   16*1024 + logLines*bytesPerLine,
 	})
 	if err != nil {
 		fmt.Printf("SDSF log error: %v\n", err)

@@ -2,6 +2,22 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.6
+
+### Added
+
+- `RunOptions.ResultSize` sets the size of the IRXEXEC result buffer. Zero keeps
+  the 65536 byte default. Large captured stems, such as a long SYSLOG read,
+  need a larger buffer.
+
+### Changed
+
+- The error for a result that does not fit now names `RunOptions.ResultSize`
+  and the size to use.
+- `cmd/experiment` and the README SDSF example read `logLines` lines and size
+  `ResultSize` from it. The README documents that the example reads only the
+  newest `logLines` lines, never the whole log.
+
 ## 0.2.5
 
 ### Fixed

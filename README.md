@@ -95,6 +95,10 @@ Runs in memory REXX source with:
 * `Capture`: list of REXX variables copied back into `Result.Vars`.
 * `CaptureStems`: list of REXX stems copied back into `Result.Stems`. The
   wrapper reads `stem.0` as the count and `stem.1` through `stem.n` as values.
+* `ResultSize`: size in bytes of the result buffer. Zero selects 64 KB. The
+  capture payload, which holds every captured variable and stem value plus a
+  length prefix for each, must fit in it. When it does not fit, `Exec` returns
+  an error that names the size to use. Raise `ResultSize` for large stems.
 
 `Vars` and `Capture` use a generated REXX wrapper. See `DESIGN.md` for the
 wrapper behavior and its `EXIT` limitation.
@@ -137,11 +141,16 @@ and each release has a Git tag `vX.Y.Z`. See `CHANGELOG.md`.
 
 ## System log example with SDSF
 
-The following function reads the end of today's z/OS system log through SDSF
-with no REXX `SAY`. It uses `strings` in addition to the imports in the Quick
-start.
+The following function reads the most recent `logLines` lines of today's z/OS
+system log through SDSF with no REXX `SAY`. It uses `strconv` and `strings` in
+addition to the imports in the Quick start.
 
 ```go
+const (
+	logLines     = 15  // latest SYSLOG lines to read
+	bytesPerLine = 260 // result buffer allowance per captured line
+)
+
 func readSystemLog(s *rexx.Session) {
 	res, err := s.Exec(`/* REXX - Read the system log via SDSF */
 rc = ISFCALLS('ON')
@@ -153,7 +162,7 @@ r = ISFCALLS('OFF')
 RETURN sdsfrc
 `, rexx.RunOptions{
 		Vars: map[string]string{
-			"ISFLINELIM":    "15",
+			"ISFLINELIM":    strconv.Itoa(logLines),
 			"ISFSCROLLTYPE": "BOT",
 		},
 		Capture: []string{
@@ -162,6 +171,7 @@ RETURN sdsfrc
 			"ISFLASTLINEDATE", "ISFLASTLINETIME",
 		},
 		CaptureStems: []string{"ISFLINE", "ISFWTOR"},
+		ResultSize:   16*1024 + logLines*bytesPerLine,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -187,11 +197,23 @@ RETURN sdsfrc
 The REXX source enables the host environment with `ISFCALLS('ON')`, runs
 `ADDRESS SDSF 'ISFLOG READ TYPE(SYSLOG) (WTOR)'`, and returns the SDSF return
 code. Go passes `ISFLINELIM` and `ISFSCROLLTYPE` through `RunOptions.Vars`.
-SDSF returns the log records in the `ISFLINE` stem and outstanding WTORs in
-the `ISFWTOR` stem. `Exec` captures both stems with `CaptureStems`, captures
-`ISFMSG` and the first and last line metadata with `Capture`, and Go prints
-the summary, the final 15 lines, and any WTORs. `cmd/experiment` runs the same
-call.
+`ISFSCROLLTYPE='BOT'` positions SDSF at the bottom of the log, so the
+`ISFLINELIM` lines are the newest ones; the first and last line times in the
+summary show the span. Without `ISFSCROLLTYPE`, SDSF starts at the top and
+returns the first lines of today's log, which begin just after midnight. SDSF
+returns the log records in the `ISFLINE` stem and
+outstanding WTORs in the `ISFWTOR` stem. `Exec` captures both stems with
+`CaptureStems`, captures `ISFMSG` and the first and last line metadata with
+`Capture`, and Go prints the summary, the lines, and any WTORs.
+`cmd/experiment` runs the same call.
+
+The example never reads the whole log. The captured lines travel back to Go in
+one result buffer, 64 KB by default. On pok56 the log lines averaged about 110
+bytes each, so the default holds roughly 500 lines, and `ISFLINELIM=600` fails
+with an error that names `ResultSize`. The example sets `ResultSize` from
+`logLines`, with 260 bytes allowed per line, so it also works at larger
+values; on pok56 `logLines = 1500` returned 31 minutes of log. Choose
+`logLines` for the amount of log you want to hold in memory.
 
 Use `ISFLOG`, not `ISFEXEC LOG`, for the log panels. `ISFEXEC LOG` returns
 RC 8 and `ISFMSG` `NOT VALID WHEN REXX`. Other `ISFLOG` controls include

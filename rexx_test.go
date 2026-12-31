@@ -4,6 +4,7 @@ package rexx
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -160,5 +161,40 @@ func TestRunSyntaxError(t *testing.T) {
 	res, err := testSession.Run("/* REXX */\nx = (\nreturn x\n", "")
 	if err == nil || res.SyntaxError == 0 {
 		t.Fatalf("res = %+v err = %v, want syntax error", res, err)
+	}
+}
+
+func TestExecResultTooLarge(t *testing.T) {
+	_, err := testSession.Exec("return copies('x', 100000)\n", RunOptions{})
+	if err == nil || !strings.Contains(err.Error(), "ResultSize") {
+		t.Fatalf("err = %v, want an error that names ResultSize", err)
+	}
+}
+
+func TestExecResultSize(t *testing.T) {
+	res, err := testSession.Exec("return copies('x', 100000)\n", RunOptions{ResultSize: 200000})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if len(res.Value) != 100000 {
+		t.Fatalf("len(Value) = %d, want 100000", len(res.Value))
+	}
+}
+
+func TestExecResultSizeStem(t *testing.T) {
+	src := "do i = 1 to 2000\n  a.i = right(i, 100, '.')\nend\na.0 = 2000\nreturn 'ok'\n"
+	res, err := testSession.Exec(src, RunOptions{CaptureStems: []string{"A"}, ResultSize: 1 << 20})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	got := res.Stems["A"]
+	if len(got) != 2000 || len(got[0]) != 100 || strings.TrimLeft(got[1999], ".") != "2000" {
+		t.Fatalf("stem has %d lines, first %q", len(got), got[0])
+	}
+}
+
+func TestExecInvalidResultSize(t *testing.T) {
+	if _, err := testSession.Exec("return 1\n", RunOptions{ResultSize: -1}); err == nil {
+		t.Fatal("Exec accepted ResultSize -1, want error")
 	}
 }
