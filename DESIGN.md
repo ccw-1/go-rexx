@@ -211,30 +211,37 @@ currently being processed, such as during a call to an external function or
 subroutine. The pok56 experiment confirms this: calling `VarFetch` immediately
 after `IRXEXEC` returns produces RC -1.
 
-### Callback bridge for the next experiment
+### Limitation: no variable access while an exec runs
 
-To use the direct methods from Go while an exec is alive, the exec must pause
-inside code that can call `IRXEXCOM` on the same MVS task. Two designs fit the
-AMODE 31 constraint:
+Go cannot read or write REXX variables while an exec is running. Go sets
+variables before `IRXEXEC` (`RunOptions.Vars`) and reads them after it
+(`Capture`, `CaptureStems`). The direct methods `VarFetch`, `VarSet`,
+`VarDrop`, and `VarList` have no moment at which they can run, so they are
+useful only from code that runs inside the exec's own thread and task.
 
-1. **AMODE 31 helper module with a shared mailbox.** Go loads a small HLASM or
-   31 bit C external function with SVC 8. Go patches a pointer to a 31 bit
-   request block into the loaded module. REXX calls the helper at the start and
-   end of the exec, or loops through it. The helper calls `IRXEXCOM` for the
-   preloaded request chain and writes results to a response block. Go fills
-   the request list before `IRXEXEC` and reads the response after `IRXEXEC`.
-   This avoids a cross AMODE callback into Go and fits the current storage and
-   task rules.
+A callback bridge would need REXX to call into code that runs `IRXEXCOM` on the
+exec's thread and waits for Go. Probes on pok56 on 2026-12-31 show that this
+requires a loaded module, and that the package cannot provide one from the Go
+binary alone:
 
-2. **Exec initialization and termination exits.** Initialize a custom REXX
-   environment with `IRXINIT` and a module name table whose `EXECINIT` and
-   `EXECTERM` fields name the helper module. The exits run after the variable
-   pool is created and before it is deleted, so they can call `IRXEXCOM` on the
-   same task. The environment must remain integrated with TSO/E so `ADDRESS
-   TSO` still works, which adds subpool 78 and ECT requirements.
+* `IRXEXCOM` called from a second OS thread during an exec returns RC -1. The
+  bridge must run on the exec's own thread.
+* Machine code embedded in the Go binary runs when called directly, both from
+  `Malloc31` storage and from Go assembly text. `IRXSUBCM ADD` accepts a host
+  command environment that names a routine.
+* The interpreter finds a host command routine, an external function, an exit
+  or a parameters module by module name through the job pack area. `IDENTIFY`
+  (SVC 41) can name an in memory entry point, but returns RC 12 unless the
+  address lies inside a loaded module. Addresses in `Malloc31` storage and in
+  Go text both fail, and `ADDRESS` to the registered environment returns -3.
+* Patching the replaceable routine entries in the `IRXEXTE` vector has no
+  effect. The interpreter does not call through the vector, and IBM documents
+  that a TSO/E integrated environment cannot replace these routines.
 
-Both designs keep all REXX work on the locked OS thread and keep every control
-block and string in EBCDIC below the 2GB line.
+A bridge therefore needs a load module in a data set that the system searches
+(link list, `STEPLIB`, or a LOAD from a z/OS UNIX program object). That is a
+deployment file beside the Go binary, which this package avoids. Use `Vars`,
+`Capture`, `CaptureStems`, and `InvokeCommand` to exchange data with an exec.
 
 
 

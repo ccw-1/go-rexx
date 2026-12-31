@@ -2,6 +2,13 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- README and `DESIGN.md` state that Go cannot access REXX variables while an
+  exec runs, and record why a callback bridge needs a loaded module.
+
 ## 0.2.7
 
 ### Added

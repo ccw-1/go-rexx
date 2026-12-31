@@ -110,8 +110,16 @@ wrapper behavior and its `EXIT` limitation.
 32 byte `SHVBLOCK` requests. `IRXEXCOM` requires a REXX exec that is active
 but currently enabled for variable access, for example an exec paused in an
 external function or subroutine. Calling these methods after `IRXEXEC` returns
-fails with RC -1; the variable pool is gone at that point. `DESIGN.md`
-describes the callback bridge planned for this API.
+fails with RC -1; the variable pool is gone at that point. Calling them from
+another OS thread during an exec also fails with RC -1.
+
+**Limitation:** Go cannot read or write REXX variables while an exec runs. Set
+variables before the exec with `RunOptions.Vars` and read them after it with
+`Capture` and `CaptureStems`. A callback into Go during the exec would need a
+loaded module, because the interpreter finds host command routines, external
+functions, and exits by module name. The package cannot register an entry point
+from the Go binary alone, so it does not provide one. `DESIGN.md` records the
+probe results.
 
 
 ## Capturing `SAY` output
