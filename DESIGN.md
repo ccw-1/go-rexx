@@ -56,8 +56,14 @@ Requirements from the IBM manual:
 
 After `IKJTSOEV`, `New` calls `IRXINIT` with function `FINDENVB` to obtain the
 REXX `ENVBLOCK` address. It loads `IRXEXEC` and `IRXEXCOM` with SVC 8 and keeps
-their entry points for the life of the session. The same thread is locked with
-`runtime.LockOSThread` because REXX state is tied to the MVS task.
+their entry points for the life of the session. The creating goroutine is
+locked with `runtime.LockOSThread` until `Close`. A process-wide mutex
+serializes every REXX call, because the services share one `ENVBLOCK` and each
+session has one call save area. `IRXEXEC` itself works from any OS thread
+(verified on pok56), but TSO/E resources such as `ALLOCATE` belong to the
+thread that ran the call. The TSO/E environment lives until the task ends, so
+the first `New` records the CPPL and `ENVBLOCK` and later sessions reuse them;
+`IKJTSOEV` fails with RC 16 when called again.
 
 ## AMODE 31 boundary
 

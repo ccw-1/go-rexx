@@ -2,6 +2,28 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.5
+
+### Fixed
+
+- Concurrent `Run` and `Exec` calls no longer crash with SIGSEGV. A
+  process-wide mutex serializes every REXX service call. Methods may run from
+  any goroutine; the documentation no longer requires the creating goroutine.
+- `New` after `Close`, or a second `New` while a session is open, no longer
+  fails with `IKJTSOEV` RC 16. The first `New` records the TSO/E environment
+  and later sessions reuse it.
+- A method called after `Close` returns an error instead of calling a freed
+  module.
+- `VarFetch`, `VarSet`, `VarDrop`, and `VarList` return an error when the
+  SHVBLOCK reports an invalid name (SHVBADN) or function code (SHVBADF).
+  `VarList` returns an error instead of truncating a name or value.
+- `Exec` rejects `InvokeCommand` combined with `Vars`, `Capture`, or
+  `CaptureStems`, because the wrapper returns a non-numeric string.
+- The error for a source that ends with `EXIT` under capture says so and keeps
+  the EXIT value in `Result.Value`.
+- A sparse stem returns an empty string for an unset element instead of the
+  stem name.
+
 ## 0.2.4
 
 ### Fixed

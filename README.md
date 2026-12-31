@@ -73,9 +73,13 @@ go build -o /tmp/rexx-demo ./cmd/experiment
 ### `New(opts Options) (*Session, error)`
 
 Creates the TSO/E and REXX language processor environment with `IKJTSOEV`.
-Call `New` once per address space, before any other REXX environment exists.
-The call locks the calling goroutine to its OS thread; use the returned
-`Session` from that goroutine until `Close`.
+The first `New` in a process must run before any other REXX environment
+exists. Later calls, including one after `Close`, reuse that environment.
+The call locks the calling goroutine to its OS thread until `Close`; call
+`Close` from the same goroutine. Methods may run from any goroutine and are
+serialized. Resources that belong to the calling task, such as data sets
+allocated with `ADDRESS TSO ALLOCATE`, belong to the OS thread that ran the
+call, so free them in the same exec or lock the thread yourself.
 
 ### `(*Session) Run(source, arg string) (Result, error)`
 

@@ -1,4 +1,4 @@
 package rexx
 
 // Version is the release version of go-rexx.
-const Version = "0.2.4"
+const Version = "0.2.5"

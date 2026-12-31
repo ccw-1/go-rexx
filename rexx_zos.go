@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/ccw-1/go-rexx/internal/zsys"
@@ -27,9 +28,27 @@ const (
 	irxExecMaxArgsWithCommand = 1
 )
 
-// Session owns a TSO/E environment and the loaded REXX entry points. It is
-// bound to the OS thread on which New was called and must be used from that
-// same goroutine until Close.
+// rexxMu serializes every REXX service call in the process. The services share
+// one ENVBLOCK per address space, and each Session has a single call save area.
+var rexxMu sync.Mutex
+
+// tsoEnv records the TSO/E environment that the first successful New creates.
+// IKJTSOEV fails with RC 16 when a REXX environment already exists, so later
+// sessions, including one created after Close, reuse it. Guarded by rexxMu.
+var tsoEnv struct {
+	ready    bool
+	cppl     uint32
+	envBlock uint32
+}
+
+// Session holds the loaded REXX entry points for one TSO/E environment.
+//
+// New locks the calling goroutine to its OS thread until Close, and the
+// goroutine that calls Close releases the lock. Methods may be called from any
+// goroutine; calls are serialized. TSO/E resources that belong to the calling
+// task, such as data sets allocated with ADDRESS TSO ALLOCATE, belong to the
+// OS thread that ran the call. Keep such resources inside one exec, or call
+// runtime.LockOSThread yourself.
 type Session struct {
 	opts Options
 	dsa  unsafe.Pointer
@@ -50,7 +69,9 @@ type Session struct {
 
 // New creates a TSO/E environment with IKJTSOEV. IKJTSOEV must run before any
 // REXX language processor environment exists in the address space; this call
-// establishes the integrated environment in which ADDRESS TSO works.
+// establishes the integrated environment in which ADDRESS TSO works. The
+// environment lives until the task ends, so a later New, for example after
+// Close, reuses it.
 func New(opts Options) (*Session, error) {
 	if opts.Host == "" {
 		opts.Host = "TSO"
@@ -62,6 +83,8 @@ func New(opts Options) (*Session, error) {
 		return nil, fmt.Errorf("rexx: work area %d is smaller than 0x1800", opts.WorkArea)
 	}
 
+	rexxMu.Lock()
+	defer rexxMu.Unlock()
 	runtime.LockOSThread()
 
 	s := &Session{opts: opts}
@@ -72,22 +95,27 @@ func New(opts Options) (*Session, error) {
 	}
 
 	var err error
-	if s.modTSOEV, err = zsys.Load("IKJTSOEV"); err != nil {
-		s.cleanup()
-		return nil, err
-	}
-	if err = s.initTSOEnv(); err != nil {
-		s.cleanup()
-		return nil, err
-	}
-	if s.modIRXINIT, err = zsys.Load("IRXINIT"); err != nil {
-		s.cleanup()
-		return nil, err
-	}
-	s.irxinit = s.modIRXINIT.Entry
-	if err = s.findEnv(); err != nil {
-		s.cleanup()
-		return nil, err
+	if tsoEnv.ready {
+		s.cppl, s.envBlock = tsoEnv.cppl, tsoEnv.envBlock
+	} else {
+		if s.modTSOEV, err = zsys.Load("IKJTSOEV"); err != nil {
+			s.cleanup()
+			return nil, err
+		}
+		if err = s.initTSOEnv(); err != nil {
+			s.cleanup()
+			return nil, err
+		}
+		if s.modIRXINIT, err = zsys.Load("IRXINIT"); err != nil {
+			s.cleanup()
+			return nil, err
+		}
+		s.irxinit = s.modIRXINIT.Entry
+		if err = s.findEnv(); err != nil {
+			s.cleanup()
+			return nil, err
+		}
+		tsoEnv.cppl, tsoEnv.envBlock, tsoEnv.ready = s.cppl, s.envBlock, true
 	}
 	if s.modIRXEXEC, err = zsys.Load("IRXEXEC"); err != nil {
 		s.cleanup()
@@ -131,14 +159,22 @@ func (s *Session) cleanup() {
 
 // Close releases the loaded modules and the locked OS thread. IKJTSOEV's
 // TSO/E environment and its REXX language processor environment live until
-// the task ends; they are not terminated here.
+// the task ends; they are not terminated here, and a later New reuses them.
+// Call Close from the goroutine that called New so its OS thread is unlocked.
 func (s *Session) Close() error {
-	if s == nil || s.closed {
+	if s == nil {
+		return nil
+	}
+	rexxMu.Lock()
+	defer rexxMu.Unlock()
+	if s.closed {
 		return nil
 	}
 	s.cleanup()
 	return nil
 }
+
+var errClosed = fmt.Errorf("rexx: session is closed")
 
 func put32(p unsafe.Pointer, off int, v uint32) {
 	b := unsafe.Slice((*byte)(p), off+4)
@@ -317,6 +353,9 @@ func (s *Session) Exec(source string, opts RunOptions) (Result, error) {
 	if len(opts.Vars) == 0 && len(opts.Capture) == 0 && len(opts.CaptureStems) == 0 {
 		return s.execSource(source, opts.Arg, flags)
 	}
+	if opts.Invoke == InvokeCommand {
+		return Result{}, &Error{Op: "Exec", Msg: "InvokeCommand cannot be combined with Vars, Capture, or CaptureStems; the wrapper returns a non-numeric string"}
+	}
 	wrapped, specs := wrapSource(source, opts.Vars, opts.Capture, opts.CaptureStems)
 	res, err := s.execSource(wrapped, opts.Arg, flags)
 	if err != nil {
@@ -325,7 +364,8 @@ func (s *Session) Exec(source string, opts RunOptions) (Result, error) {
 	if len(specs) > 0 && res.HasValue {
 		vals, stems, ok := parseCapture(res.Value, specs)
 		if !ok {
-			return res, &Error{Op: "Exec capture", RC: 0, Msg: "malformed capture payload"}
+			return res, &Error{Op: "Exec capture", RC: 0,
+				Msg: "malformed capture payload; the source probably ended with EXIT, which skips capture (res.Value holds the EXIT value)"}
 		}
 		res.Vars = vals
 		res.Stems = stems
@@ -467,8 +507,11 @@ func wrapSource(source string, vars map[string]string, capture, stems []string) 
 		fmt.Fprintf(&b, "  __GORX_V = value('%s')\n", countVar)
 		fmt.Fprintf(&b, "  __GORX_OUT = __GORX_OUT || length(__GORX_V) || ':' || __GORX_V\n")
 		fmt.Fprintf(&b, "  do __GORX_I = 1 to __GORX_V\n")
-		fmt.Fprintf(&b, "    __GORX_V = value('%s' || __GORX_I)\n", base)
-		fmt.Fprintf(&b, "    __GORX_OUT = __GORX_OUT || length(__GORX_V) || ':' || __GORX_V\n")
+		fmt.Fprintf(&b, "    if symbol('%s' || __GORX_I) = 'VAR' then do\n", base)
+		fmt.Fprintf(&b, "      __GORX_V = value('%s' || __GORX_I)\n", base)
+		fmt.Fprintf(&b, "      __GORX_OUT = __GORX_OUT || length(__GORX_V) || ':' || __GORX_V\n")
+		fmt.Fprintf(&b, "    end\n")
+		fmt.Fprintf(&b, "    else __GORX_OUT = __GORX_OUT || '-1:'\n")
 		fmt.Fprintf(&b, "  end\n")
 		b.WriteString("end\nelse __GORX_OUT = __GORX_OUT || '-1:'\n")
 	}
@@ -551,6 +594,11 @@ func parseCapture(payload string, specs []captureSpec) (map[string]string, map[s
 }
 
 func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
+	rexxMu.Lock()
+	defer rexxMu.Unlock()
+	if s.closed {
+		return Result{}, errClosed
+	}
 	// Convert source lines to EBCDIC records below the 2GB line.
 	src := strings.ReplaceAll(source, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\r", "\n")
@@ -736,8 +784,33 @@ func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
 // IRXEXCOM shared-variable block layout (32 bytes).
 const shvBlockLen = 32
 
+// SHVRET bits that report a failed request (irxshv.h). IRXEXCOM returns RC 0
+// when it processed the whole chain, so a bad name or function code appears
+// only in the block. SHVNEWV (0x01), SHVLVAR (0x02), and SHVTRUNC (0x04) are
+// not failures and the callers handle them.
+const (
+	shvBadName = 0x08 // SHVBADN
+	shvBadFunc = 0x80 // SHVBADF
+)
+
+// shvError converts the SHVRET byte of one SHVBLOCK to an error.
+func shvError(op string, ret byte) error {
+	switch {
+	case ret&shvBadName != 0:
+		return &Error{Op: op, RC: int(ret), Msg: "invalid variable name (SHVBADN)"}
+	case ret&shvBadFunc != 0:
+		return &Error{Op: op, RC: int(ret), Msg: "invalid function code (SHVBADF)"}
+	}
+	return nil
+}
+
 // varRequest performs one single-block IRXEXCOM request.
 func (s *Session) varRequest(code byte, name string, value string, find bool) (out string, found bool, trunc bool, err error) {
+	rexxMu.Lock()
+	defer rexxMu.Unlock()
+	if s.closed {
+		return "", false, false, errClosed
+	}
 	blk := zsys.Malloc31(shvBlockLen)
 	if blk == nil {
 		return "", false, false, fmt.Errorf("rexx: cannot allocate SHVBLOCK")
@@ -824,6 +897,9 @@ func (s *Session) varRequest(code byte, name string, value string, find bool) (o
 		if prc != 0 {
 			return "", false, false, &Error{Op: "IRXEXCOM", RC: prc}
 		}
+		if err := shvError("IRXEXCOM", retByte); err != nil {
+			return "", false, false, err
+		}
 		trunc = retByte&0x04 != 0
 		newVal := retByte&0x01 != 0
 		found = !newVal
@@ -873,6 +949,11 @@ func (s *Session) VarDrop(name string) error {
 
 // VarList enumerates all variables using IRXEXCOM fetch-next (N).
 func (s *Session) VarList() (map[string]string, error) {
+	rexxMu.Lock()
+	defer rexxMu.Unlock()
+	if s.closed {
+		return nil, errClosed
+	}
 	out := make(map[string]string)
 	for {
 		blk := zsys.Malloc31(shvBlockLen)
@@ -935,8 +1016,14 @@ func (s *Session) VarList() (map[string]string, error) {
 		if rc != 0 {
 			return out, &Error{Op: "IRXEXCOM N", RC: rc}
 		}
+		if err := shvError("IRXEXCOM N", retByte); err != nil {
+			return out, err
+		}
 		if retByte&0x02 != 0 {
 			break
+		}
+		if retByte&0x04 != 0 {
+			return out, &Error{Op: "IRXEXCOM N", Msg: "variable name or value truncated"}
 		}
 		out[name] = val
 	}
