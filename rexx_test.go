@@ -3,6 +3,7 @@
 package rexx
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -164,10 +165,27 @@ func TestRunSyntaxError(t *testing.T) {
 	}
 }
 
-func TestExecResultTooLarge(t *testing.T) {
-	_, err := testSession.Exec("return copies('x', 100000)\n", RunOptions{})
-	if err == nil || !strings.Contains(err.Error(), "ResultSize") {
-		t.Fatalf("err = %v, want an error that names ResultSize", err)
+// A result larger than the default EVALBLOCK comes back through IRXRLT.
+func TestExecResultLargerThanBuffer(t *testing.T) {
+	for _, n := range []int{65520, 65521, 100000, 3 << 20} {
+		res, err := testSession.Exec(fmt.Sprintf("return copies('x', %d)\n", n), RunOptions{})
+		if err != nil {
+			t.Fatalf("n=%d: Exec: %v", n, err)
+		}
+		if len(res.Value) != n || strings.Trim(res.Value, "x") != "" {
+			t.Fatalf("n=%d: len(Value) = %d", n, len(res.Value))
+		}
+	}
+}
+
+// The session still works after IRXRLT fetched a result.
+func TestExecAfterLargeResult(t *testing.T) {
+	if _, err := testSession.Exec("return copies('x', 100000)\n", RunOptions{}); err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	res, err := testSession.Exec("return 6*7\n", RunOptions{})
+	if err != nil || res.Value != "42" {
+		t.Fatalf("res = %+v, err = %v", res, err)
 	}
 }
 
@@ -183,7 +201,7 @@ func TestExecResultSize(t *testing.T) {
 
 func TestExecResultSizeStem(t *testing.T) {
 	src := "do i = 1 to 2000\n  a.i = right(i, 100, '.')\nend\na.0 = 2000\nreturn 'ok'\n"
-	res, err := testSession.Exec(src, RunOptions{CaptureStems: []string{"A"}, ResultSize: 1 << 20})
+	res, err := testSession.Exec(src, RunOptions{CaptureStems: []string{"A"}})
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}

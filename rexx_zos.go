@@ -41,7 +41,18 @@ var tsoEnv struct {
 	envBlock uint32
 }
 
-// Session holds the loaded REXX entry points for one TSO/E environment.
+// Offsets in the ENVBLOCK and in the IRXEXTE vector of external entry points
+// (irxenvb.h, irxexte.h).
+const (
+	envBlockIRXEXTE = 28
+	exteIRXEXCOM    = 16
+	exteIRXEXEC     = 20
+	exteIRXRLT      = 36
+	exteMinEntries  = 10 // the vector must reach the IRXRLT word
+)
+
+// Session holds the REXX entry points for one TSO/E environment. IRXEXEC,
+// IRXEXCOM, and IRXRLT come from the IRXEXTE vector of the ENVBLOCK.
 //
 // New locks the calling goroutine to its OS thread until Close, and the
 // goroutine that calls Close releases the lock. Methods may be called from any
@@ -55,12 +66,11 @@ type Session struct {
 
 	modTSOEV   *zsys.Module
 	modIRXINIT *zsys.Module
-	modIRXEXEC *zsys.Module
-	modIRXCOM  *zsys.Module
 
 	irxinit uintptr
 	irxexec uintptr
 	irxcom  uintptr
+	irxrlt  uintptr
 
 	cppl     uint32
 	envBlock uint32
@@ -117,28 +127,32 @@ func New(opts Options) (*Session, error) {
 		}
 		tsoEnv.cppl, tsoEnv.envBlock, tsoEnv.ready = s.cppl, s.envBlock, true
 	}
-	if s.modIRXEXEC, err = zsys.Load("IRXEXEC"); err != nil {
+	if err = s.loadEntries(); err != nil {
 		s.cleanup()
 		return nil, err
 	}
-	s.irxexec = s.modIRXEXEC.Entry
-	if s.modIRXCOM, err = zsys.Load("IRXEXCOM"); err != nil {
-		s.cleanup()
-		return nil, err
-	}
-	s.irxcom = s.modIRXCOM.Entry
 	return s, nil
 }
 
+// loadEntries reads the IRXEXEC, IRXEXCOM, and IRXRLT entry points from the
+// IRXEXTE vector of the ENVBLOCK.
+func (s *Session) loadEntries() error {
+	vec := get32(zsys.Ptr(s.envBlock), envBlockIRXEXTE)
+	if vec == 0 {
+		return &Error{Op: "IRXEXTE", Msg: "ENVBLOCK has no vector of external entry points"}
+	}
+	if n := int32(get32(zsys.Ptr(vec), 0)); n < exteMinEntries {
+		return &Error{Op: "IRXEXTE", Msg: fmt.Sprintf("vector has %d entries, need at least %d", n, exteMinEntries)}
+	}
+	entry := func(off int) uintptr { return uintptr(get32(zsys.Ptr(vec), off) & 0x7fffffff) }
+	s.irxcom, s.irxexec, s.irxrlt = entry(exteIRXEXCOM), entry(exteIRXEXEC), entry(exteIRXRLT)
+	if s.irxcom == 0 || s.irxexec == 0 || s.irxrlt == 0 {
+		return &Error{Op: "IRXEXTE", Msg: "vector has a zero IRXEXEC, IRXEXCOM, or IRXRLT entry"}
+	}
+	return nil
+}
+
 func (s *Session) cleanup() {
-	if s.modIRXCOM != nil {
-		s.modIRXCOM.Free()
-		s.modIRXCOM = nil
-	}
-	if s.modIRXEXEC != nil {
-		s.modIRXEXEC.Free()
-		s.modIRXEXEC = nil
-	}
 	if s.modIRXINIT != nil {
 		s.modIRXINIT.Free()
 		s.modIRXINIT = nil
@@ -788,15 +802,73 @@ func (s *Session) execSource(source, arg string, flags uint32, resultSize int) (
 	case evlen == irxEvalNoResult:
 		res.HasValue = false
 	case evlen < 0:
-		return res, &Error{Op: "IRXEXEC", RC: rc,
-			Msg: fmt.Sprintf("result needs %d bytes but the EVALBLOCK holds %d; set RunOptions.ResultSize to at least %d",
-				-int64(evlen), evalSize-evalBlkHeaderLen, -int64(evlen)+evalBlkHeaderLen)}
+		// The EVALBLOCK was too small. IRXEXEC keeps the result, and IRXRLT
+		// GETRLT copies it into a larger EVALBLOCK.
+		val, err := s.getResult(int(-int64(evlen)))
+		if err != nil {
+			return res, err
+		}
+		res.Value = val
+		res.HasValue = true
 	default:
 		data := unsafe.Slice((*byte)(eval), evalBlkHeaderLen+int(evlen))[evalBlkHeaderLen:]
 		res.Value = ascii(data)
 		res.HasValue = true
 	}
 	return res, nil
+}
+
+// getResult calls IRXRLT GETRLT to fetch the result of the last exec into an
+// EVALBLOCK whose data area holds need bytes. The caller holds rexxMu.
+func (s *Session) getResult(need int) (string, error) {
+	const maxData = 0x7fffff00
+	if need <= 0 || need > maxData {
+		return "", &Error{Op: "IRXRLT", Msg: fmt.Sprintf("invalid result length %d", need)}
+	}
+	size := (evalBlkHeaderLen + need + 7) &^ 7
+	eval := zsys.Malloc31(size)
+	if eval == nil {
+		return "", fmt.Errorf("rexx: cannot allocate %d byte EVALBLOCK for the result", size)
+	}
+	defer zsys.Free(eval)
+	put32(eval, 0, 0)
+	put32(eval, 4, uint32(size/8))
+	put32(eval, 8, 0)
+	put32(eval, 12, 0)
+
+	// Block layout: 0 function, 8 EVALBLOCK address, 12 length (unused by
+	// GETRLT), 16 ENVBLOCK, 20 return code, 24 address list (5 entries).
+	blk := zsys.Malloc31(64)
+	if blk == nil {
+		return "", fmt.Errorf("rexx: cannot allocate IRXRLT parameters")
+	}
+	defer zsys.Free(blk)
+	putBytes(blk, 0, padEBCDIC("GETRLT", 8))
+	put32(blk, 8, zsys.U32(eval))
+	put32(blk, 12, 0)
+	put32(blk, 16, s.envBlock)
+	put32(blk, 20, 0)
+	base := zsys.U32(blk)
+	for i, off := range []uint32{0, 8, 12, 16, 20} {
+		v := base + off
+		if i == 4 {
+			v |= 0x80000000
+		}
+		put32(blk, 24+i*4, v)
+	}
+	rc := int(int32(s.call31(s.irxrlt, uintptr(base)+24) & 0xffffffff))
+	if outRC := int(int32(get32(blk, 20))); outRC != 0 {
+		rc = outRC
+	}
+	if rc != 0 {
+		return "", &Error{Op: "IRXRLT", RC: rc}
+	}
+	evlen := int32(get32(eval, 8))
+	if evlen < 0 {
+		return "", &Error{Op: "IRXRLT", Msg: fmt.Sprintf("result needs %d bytes but the EVALBLOCK holds %d", -int64(evlen), size-evalBlkHeaderLen)}
+	}
+	data := unsafe.Slice((*byte)(eval), evalBlkHeaderLen+int(evlen))[evalBlkHeaderLen:]
+	return ascii(data), nil
 }
 
 // IRXEXCOM shared-variable block layout (32 bytes).

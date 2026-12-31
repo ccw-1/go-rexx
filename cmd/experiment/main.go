@@ -13,8 +13,8 @@ import (
 
 // logLines is how many of the latest SYSLOG lines the SDSF demo reads. Each
 // captured line costs its text plus a 4 byte length prefix, so ResultSize
-// grows with logLines. Without a large enough ResultSize, Exec fails once the
-// capture payload passes the 64 KB default.
+// grows with logLines. A ResultSize that holds the payload saves the second
+// IRXRLT call that Exec makes once the payload passes the 64 KB default.
 const (
 	logLines     = 15
 	bytesPerLine = 260

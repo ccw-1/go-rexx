@@ -2,6 +2,23 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.7
+
+### Added
+
+- `cmd/syslog` prints the newest SYSLOG lines through SDSF and takes the line
+  count as an argument. The README SDSF example is now this complete program.
+
+### Changed
+
+- A result larger than the `IRXEXEC` result buffer no longer fails. `Exec` and
+  `Run` fetch the complete result with `IRXRLT` `GETRLT`, so large captured
+  stems and long return values work without a `ResultSize`. `ResultSize` now
+  only saves the second call.
+- `New` reads the `IRXEXEC`, `IRXEXCOM`, and `IRXRLT` entry points from the
+  `IRXEXTE` vector of the `ENVBLOCK` instead of loading `IRXEXEC` and
+  `IRXEXCOM` with SVC 8.
+
 ## 0.2.6
 
 ### Added

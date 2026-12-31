@@ -59,11 +59,12 @@ type RunOptions struct {
 	// the values from ISFLINE.1 through ISFLINE.n. Result.Stems holds the
 	// values in index order.
 	CaptureStems []string
-	// ResultSize is the size in bytes of the IRXEXEC result buffer (the
-	// EVALBLOCK, 16 byte header included). Zero selects 65536. IRXEXEC fails
-	// with an error that names the needed size when the result, including the
-	// capture payload, does not fit. The size rounds up to a multiple of 8 and
-	// the buffer comes from storage below the 2 GB line.
+	// ResultSize is the size in bytes of the first IRXEXEC result buffer (the
+	// EVALBLOCK, 16 byte header included). Zero selects 65536. When the
+	// result, including the capture payload, does not fit, the complete result
+	// is fetched with IRXRLT, so ResultSize only saves that second call. The
+	// size rounds up to a multiple of 8 and the buffer comes from storage
+	// below the 2 GB line.
 	ResultSize int
 }
 

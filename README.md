@@ -95,10 +95,11 @@ Runs in memory REXX source with:
 * `Capture`: list of REXX variables copied back into `Result.Vars`.
 * `CaptureStems`: list of REXX stems copied back into `Result.Stems`. The
   wrapper reads `stem.0` as the count and `stem.1` through `stem.n` as values.
-* `ResultSize`: size in bytes of the result buffer. Zero selects 64 KB. The
-  capture payload, which holds every captured variable and stem value plus a
-  length prefix for each, must fit in it. When it does not fit, `Exec` returns
-  an error that names the size to use. Raise `ResultSize` for large stems.
+* `ResultSize`: size in bytes of the first result buffer. Zero selects 64 KB.
+  The capture payload, which holds every captured variable and stem value plus
+  a length prefix for each, travels in the result. When it does not fit,
+  `Exec` fetches the complete result with `IRXRLT`, so any size works. Set
+  `ResultSize` to the expected size to save the second call.
 
 `Vars` and `Capture` use a generated REXX wrapper. See `DESIGN.md` for the
 wrapper behavior and its `EXIT` limitation.
@@ -141,17 +142,48 @@ and each release has a Git tag `vX.Y.Z`. See `CHANGELOG.md`.
 
 ## System log example with SDSF
 
-The following function reads the most recent `logLines` lines of today's z/OS
-system log through SDSF with no REXX `SAY`. It uses `strconv` and `strings` in
-addition to the imports in the Quick start.
+The following complete program reads the most recent lines of today's z/OS
+system log through SDSF with no REXX `SAY`. It takes the number of lines as an
+optional argument and reads 15 lines by default. The same code lives in
+`cmd/syslog`.
 
 ```go
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/ccw-1/go-rexx"
+)
+
 const (
-	logLines     = 15  // latest SYSLOG lines to read
+	defaultLines = 15  // SYSLOG lines to read when no argument is given
 	bytesPerLine = 260 // result buffer allowance per captured line
 )
 
-func readSystemLog(s *rexx.Session) {
+func main() {
+	lines := defaultLines
+	if len(os.Args) > 2 {
+		log.Fatalf("usage: %s [lines]", os.Args[0])
+	}
+	if len(os.Args) == 2 {
+		n, err := strconv.Atoi(os.Args[1])
+		if err != nil || n < 1 {
+			log.Fatalf("usage: %s [lines]; lines must be a positive number", os.Args[0])
+		}
+		lines = n
+	}
+
+	s, err := rexx.New(rexx.Options{Host: "TSO"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer s.Close()
+
 	res, err := s.Exec(`/* REXX - Read the system log via SDSF */
 rc = ISFCALLS('ON')
 if rc <> 0 then RETURN rc
@@ -162,7 +194,7 @@ r = ISFCALLS('OFF')
 RETURN sdsfrc
 `, rexx.RunOptions{
 		Vars: map[string]string{
-			"ISFLINELIM":    strconv.Itoa(logLines),
+			"ISFLINELIM":    strconv.Itoa(lines),
 			"ISFSCROLLTYPE": "BOT",
 		},
 		Capture: []string{
@@ -171,27 +203,34 @@ RETURN sdsfrc
 			"ISFLASTLINEDATE", "ISFLASTLINETIME",
 		},
 		CaptureStems: []string{"ISFLINE", "ISFWTOR"},
-		ResultSize:   16*1024 + logLines*bytesPerLine,
+		ResultSize:   16*1024 + lines*bytesPerLine,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	lines := res.Stems["ISFLINE"]
-	if len(lines) == 0 {
+	entries := res.Stems["ISFLINE"]
+	if len(entries) == 0 {
 		fmt.Printf("SYSLOG: RC=%s ISFMSG=%q\n", res.Value, res.Vars["MSG"])
 		return
 	}
 	fmt.Printf("SYSLOG: RC=%s lines=%d %s %s to %s %s\n",
-		res.Value, len(lines),
+		res.Value, len(entries),
 		res.Vars["ISFFIRSTLINEDATE"], res.Vars["ISFFIRSTLINETIME"],
 		res.Vars["ISFLASTLINEDATE"], res.Vars["ISFLASTLINETIME"])
-	for i, line := range lines {
+	for i, line := range entries {
 		fmt.Printf("%3d %s\n", i+1, strings.TrimRight(line, " "))
 	}
 	for i, wtor := range res.Stems["ISFWTOR"] {
 		fmt.Printf("WTOR %3d %s\n", i+1, strings.TrimRight(wtor, " "))
 	}
 }
+```
+
+Build and run it on z/OS:
+
+```sh
+go build -o /tmp/syslog ./cmd/syslog
+/tmp/syslog 40
 ```
 
 The REXX source enables the host environment with `ISFCALLS('ON')`, runs
@@ -205,15 +244,15 @@ returns the log records in the `ISFLINE` stem and
 outstanding WTORs in the `ISFWTOR` stem. `Exec` captures both stems with
 `CaptureStems`, captures `ISFMSG` and the first and last line metadata with
 `Capture`, and Go prints the summary, the lines, and any WTORs.
-`cmd/experiment` runs the same call.
+`cmd/experiment` runs the same call with 15 lines.
 
-The example never reads the whole log. The captured lines travel back to Go in
-one result buffer, 64 KB by default. On pok56 the log lines averaged about 110
-bytes each, so the default holds roughly 500 lines, and `ISFLINELIM=600` fails
-with an error that names `ResultSize`. The example sets `ResultSize` from
-`logLines`, with 260 bytes allowed per line, so it also works at larger
-values; on pok56 `logLines = 1500` returned 31 minutes of log. Choose
-`logLines` for the amount of log you want to hold in memory.
+The program never reads the whole log. The captured lines travel back to Go in
+one result. On pok56 the log lines averaged about 110 bytes each, and the
+first result buffer is 64 KB, so more than roughly 500 lines need a second
+`IRXRLT` call. The program sets `ResultSize` from the line count, with 260 bytes
+allowed per line, so it makes one call; on pok56 `1500` lines returned 31
+minutes of log. Choose the line count for the amount of log you want to hold in
+memory.
 
 Use `ISFLOG`, not `ISFEXEC LOG`, for the log panels. `ISFEXEC LOG` returns
 RC 8 and `ISFMSG` `NOT VALID WHEN REXX`. Other `ISFLOG` controls include
@@ -233,4 +272,5 @@ subroutine.
 * `rexx_zos.go`: `IKJTSOEV`, `IRXINIT`, `IRXEXEC`, `IRXEXCOM`, control blocks.
 * `internal/zsys`: 31 bit load, call, allocation, and EBCDIC helpers.
 * `cmd/experiment`: probe program used on pok56.
+* `cmd/syslog`: prints the newest SYSLOG lines; takes the line count as an argument.
 * `DESIGN.md`: full design and IBM documentation notes.

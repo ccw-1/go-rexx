@@ -55,8 +55,10 @@ Requirements from the IBM manual:
   support.
 
 After `IKJTSOEV`, `New` calls `IRXINIT` with function `FINDENVB` to obtain the
-REXX `ENVBLOCK` address. It loads `IRXEXEC` and `IRXEXCOM` with SVC 8 and keeps
-their entry points for the life of the session. The creating goroutine is
+REXX `ENVBLOCK` address. It reads the `IRXEXEC`, `IRXEXCOM`, and `IRXRLT` entry
+points from the `IRXEXTE` vector that the `ENVBLOCK` points to (`ENVBLOCK` offset
+28; vector offsets 20, 16, and 36) and keeps them for the life of the session.
+Only `IKJTSOEV` and `IRXINIT` are loaded with SVC 8. The creating goroutine is
 locked with `runtime.LockOSThread` until `Close`. A process-wide mutex
 serializes every REXX call, because the services share one `ENVBLOCK` and each
 session has one call save area. `IRXEXEC` itself works from any OS thread
@@ -154,10 +156,11 @@ in the EVALBLOCK, and the Go API reports it as an error with `SyntaxError`.
 
 When `EVLEN` is `X'80000000'`, the exec returned no result. A non negative
 `EVLEN` gives the length of the EBCDIC result in `EVDATA` at offset 16.
-A negative `EVLEN` reports the required size. The current code returns an
-error that names the `ResultSize` to use when the result does not fit. A
-follow up can call `IRXRLT` to fetch an oversized result without a larger
-block.
+A negative `EVLEN` is the negative of the required size, and `IRXEXEC` keeps
+the result. The code then allocates an EVALBLOCK of that size and calls
+`IRXRLT` with function `GETRLT`. The `IRXRLT` parameters are the 8 byte function,
+the EVALBLOCK address, an unused length, the `ENVBLOCK`, and a return code
+fullword. `ResultSize` only avoids the second call.
 
 ## Variable access
 
