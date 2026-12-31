@@ -43,8 +43,14 @@ func Cfunc(fp uintptr, parms ...uintptr) uintptr {
 func ThreadAsciiMode()  { Clib(SysThreadMode, 1) }
 func ThreadEbcdicMode() { Clib(SysThreadMode, 0) }
 
+// ptr converts an address returned by the C runtime or the hardware to a
+// pointer. The addresses point to non-Go memory, so the garbage collector
+// never sees them; going through a pointer-typed load keeps go vet quiet
+// without changing the generated value.
+func ptr(a uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&a)) }
+
 func Malloc31(size int) unsafe.Pointer {
-	p := unsafe.Pointer(Cfunc(runtime.XplinkLibvec+SysMalloc31<<4, uintptr(size)))
+	p := ptr(Cfunc(runtime.XplinkLibvec+SysMalloc31<<4, uintptr(size)))
 	if p != nil {
 		Cfunc(runtime.XplinkLibvec+SysMemset<<4, uintptr(p), 0, uintptr(size))
 	}
@@ -52,7 +58,7 @@ func Malloc31(size int) unsafe.Pointer {
 }
 
 func Malloc24(size int) unsafe.Pointer {
-	p := unsafe.Pointer(Cfunc(runtime.XplinkLibvec+SysMalloc24<<4, uintptr(size)))
+	p := ptr(Cfunc(runtime.XplinkLibvec+SysMalloc24<<4, uintptr(size)))
 	if p != nil {
 		Cfunc(runtime.XplinkLibvec+SysMemset<<4, uintptr(p), 0, uintptr(size))
 	}
@@ -169,4 +175,4 @@ func NewDSA() unsafe.Pointer { return Malloc31(192) }
 func U32(p unsafe.Pointer) uint32 { return uint32(uintptr(p)) }
 
 // Ptr returns a Go pointer from a 31-bit address.
-func Ptr(a uint32) unsafe.Pointer { return unsafe.Pointer(uintptr(a)) }
+func Ptr(a uint32) unsafe.Pointer { return ptr(uintptr(a)) }

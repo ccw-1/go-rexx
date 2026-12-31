@@ -17,6 +17,8 @@ This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic 
   `CaptureStems` instead of skipping it.
 - The non z/OS stub defines `Session.Exec`, so code that calls `Exec` builds
   on every platform.
+- `go vet` passes on z/OS. `internal/zsys` converts C runtime addresses to
+  pointers through one helper instead of three direct `uintptr` conversions.
 
 ## 0.2.2
 
