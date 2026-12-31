@@ -94,7 +94,29 @@ func svc8(r0 unsafe.Pointer, r1 uintptr) (rr0 unsafe.Pointer, rr1, rr15 uintptr)
 func svc9(name unsafe.Pointer) (r15 uintptr)
 
 //go:nosplit
-func call31(entry, r0, r1, dsa uintptr) (rc uintptr)
+func call31raw(entry, r0, r1, dsa uintptr) (rc uintptr)
+
+// The runtime exports these two functions to packages that make blocking
+// system calls. They tell the scheduler that the thread leaves Go code, so a
+// long REXX service call does not hold up garbage collection or other
+// stop-the-world phases.
+//
+//go:linkname entersyscall runtime.entersyscall
+func entersyscall()
+
+//go:linkname exitsyscall runtime.exitsyscall
+func exitsyscall()
+
+// call31 runs call31raw as a system call. Like syscall.Syscall, it must stay
+// nosplit and call entersyscall directly so the runtime records this frame.
+//
+//go:nosplit
+func call31(entry, r0, r1, dsa uintptr) uintptr {
+	entersyscall()
+	rc := call31raw(entry, r0, r1, dsa)
+	exitsyscall()
+	return rc
+}
 
 // Module is an MVS load module loaded with SVC 8. It lives below 16MB,
 // matching the go-recordio/v2 LoadMod layout.

@@ -23,7 +23,7 @@ TEXT ·svc9(SB), NOSPLIT|NOFRAME, $0
 	MOVD R3, r15+8(FP)
 	RET
 
-TEXT ·call31(SB), NOSPLIT|NOFRAME, $0
+TEXT ·call31raw(SB), NOSPLIT|NOFRAME, $0
 	// Save the Go state in the per-call 31-bit DSA, not in package globals.
 	// DSA layout: 0..71 standard save area, 72..131 high halves of R14..R12,
 	// 144 old g (R13), 152 old R14, 160 old R15, 168 return code.

@@ -2,6 +2,18 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.4
+
+### Fixed
+
+- A long REXX call no longer blocks garbage collection. `internal/zsys.call31`
+  now runs the AMODE 31 call between `runtime.entersyscall` and
+  `runtime.exitsyscall`, so the scheduler treats the thread as in a system
+  call. Before, `runtime.GC()` waited for the whole exec (3.5 s during a 4 s
+  exec on pok56) and stalled every goroutine that needs a stop-the-world
+  phase. It now takes a few milliseconds. `TestGCNotBlockedByLongExec` covers
+  it.
+
 ## 0.2.3
 
 ### Fixed
