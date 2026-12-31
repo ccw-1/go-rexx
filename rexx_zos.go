@@ -299,6 +299,21 @@ func (s *Session) Exec(source string, opts RunOptions) (Result, error) {
 	default:
 		flags |= irxExecFlagsSubroutine
 	}
+	for name := range opts.Vars {
+		if !validVarName(name) {
+			return Result{}, &Error{Op: "Exec", Msg: fmt.Sprintf("invalid variable name %q", name)}
+		}
+	}
+	for _, name := range opts.Capture {
+		if !validVarName(name) {
+			return Result{}, &Error{Op: "Exec", Msg: fmt.Sprintf("invalid capture name %q", name)}
+		}
+	}
+	for _, name := range opts.CaptureStems {
+		if !validVarName(strings.TrimSuffix(rexxStemBase(name), ".")) {
+			return Result{}, &Error{Op: "Exec", Msg: fmt.Sprintf("invalid stem name %q", name)}
+		}
+	}
 	if len(opts.Vars) == 0 && len(opts.Capture) == 0 && len(opts.CaptureStems) == 0 {
 		return s.execSource(source, opts.Arg, flags)
 	}
@@ -354,18 +369,35 @@ func validVarName(name string) bool {
 	return true
 }
 
+// rexxQuote returns a REXX expression for s. Control bytes (including
+// newline, which would otherwise split the source record) become hex literals
+// holding the EBCDIC byte, so they convert back to the same byte in Go.
 func rexxQuote(s string) string {
-	out := make([]byte, 0, len(s)+2)
-	out = append(out, '\'')
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\'' {
-			out = append(out, '\'', '\'')
-		} else if s[i] != 0 {
-			out = append(out, s[i])
+	var parts []string
+	var cur []byte
+	flush := func() {
+		if len(cur) > 0 {
+			parts = append(parts, "'"+string(cur)+"'")
+			cur = cur[:0]
 		}
 	}
-	out = append(out, '\'')
-	return string(out)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c < 0x20:
+			flush()
+			parts = append(parts, fmt.Sprintf("'%02X'x", ebcdic(string([]byte{c}))[0]))
+		case c == '\'':
+			cur = append(cur, '\'', '\'')
+		default:
+			cur = append(cur, c)
+		}
+	}
+	flush()
+	if len(parts) == 0 {
+		return "''"
+	}
+	return strings.Join(parts, "||")
 }
 
 type captureSpec struct {
@@ -395,7 +427,8 @@ func wrapSource(source string, vars map[string]string, capture, stems []string) 
 		}
 		fmt.Fprintf(&b, "%s = %s\n", name, rexxQuote(vars[name]))
 	}
-	b.WriteString("call __GORX_MAIN\n")
+	b.WriteString("if arg(1, 'E') then call __GORX_MAIN arg(1)\n")
+	b.WriteString("else call __GORX_MAIN\n")
 	b.WriteString("if symbol('RESULT') = 'VAR' then do\n")
 	b.WriteString("  __GORX_RET__ = RESULT\n")
 	b.WriteString("  __GORX_HASRET__ = 1\n")
@@ -540,7 +573,7 @@ func (s *Session) execSource(source, arg string, flags uint32) (Result, error) {
 	}()
 	for i, line := range lines {
 		b := ebcdic(line)
-		p := zsys.Malloc31(len(b))
+		p := zsys.Malloc31(max(len(b), 1)) // malloc(0) can return NULL
 		if p == nil {
 			return Result{}, fmt.Errorf("rexx: cannot allocate source record")
 		}

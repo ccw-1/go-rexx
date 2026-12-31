@@ -2,6 +2,22 @@
 
 This file follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
+## 0.2.3
+
+### Fixed
+
+- `Exec` passes `RunOptions.Arg` to the user source when `Vars`, `Capture`, or
+  `CaptureStems` is set. The generated wrapper dropped the argument before.
+- Source with a blank line no longer fails with "cannot allocate source
+  record". A zero length record now allocates one byte.
+- `Vars` values that contain newlines or other control bytes keep their
+  bytes. They no longer split the source record, and NUL bytes are no longer
+  dropped.
+- `Exec` returns an `Error` for an invalid name in `Vars`, `Capture`, or
+  `CaptureStems` instead of skipping it.
+- The non z/OS stub defines `Session.Exec`, so code that calls `Exec` builds
+  on every platform.
+
 ## 0.2.2
 
 ### Changed

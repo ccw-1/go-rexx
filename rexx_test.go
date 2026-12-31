@@ -100,3 +100,65 @@ func TestExecCaptureStem(t *testing.T) {
 		t.Fatalf("Stems[A] = %#v, want [one two]", got)
 	}
 }
+
+func TestRunBlankLine(t *testing.T) {
+	res, err := testSession.Run("/* REXX */\n\nx = 1\n\nreturn x\n", "")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Value != "1" {
+		t.Fatalf("Value = %q, want 1", res.Value)
+	}
+}
+
+func TestExecArgWithoutWrapper(t *testing.T) {
+	res, err := testSession.Exec("parse arg a\nreturn a\n", RunOptions{Arg: "hi"})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Value != "hi" {
+		t.Fatalf("Value = %q, want hi", res.Value)
+	}
+}
+
+func TestExecArgWithWrapper(t *testing.T) {
+	res, err := testSession.Exec("parse arg a\nreturn a\n", RunOptions{
+		Arg:     "hi",
+		Vars:    map[string]string{"X": "1"},
+		Capture: []string{"A"},
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Value != "hi" || res.Vars["A"] != "hi" {
+		t.Fatalf("Value = %q Vars = %v, want hi", res.Value, res.Vars)
+	}
+}
+
+func TestExecVarWithNewline(t *testing.T) {
+	res, err := testSession.Exec("return length(v)\n", RunOptions{
+		Vars: map[string]string{"V": "ab\ncd"},
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.Value != "5" {
+		t.Fatalf("length(V) = %q, want 5", res.Value)
+	}
+}
+
+func TestExecInvalidVarName(t *testing.T) {
+	_, err := testSession.Exec("return 1\n", RunOptions{
+		Vars: map[string]string{"BAD NAME": "x"},
+	})
+	if err == nil {
+		t.Fatal("Exec accepted an invalid variable name, want error")
+	}
+}
+
+func TestRunSyntaxError(t *testing.T) {
+	res, err := testSession.Run("/* REXX */\nx = (\nreturn x\n", "")
+	if err == nil || res.SyntaxError == 0 {
+		t.Fatalf("res = %+v err = %v, want syntax error", res, err)
+	}
+}
