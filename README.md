@@ -10,6 +10,18 @@ low level techniques as `go-recordio/v2`: SVC 8 module load, a 144 byte call
 save area below the 2GB line, an `SAM31`/`BASR`/`SAM64` thunk, `MALLOC31`, and
 `__a2e_l`/`__e2l_a` code page conversion.
 
+## Why REXX from Go
+
+REXX integrates directly with z/OS system services and host command environments. High-level languages cannot easily reach many of these interfaces without custom C or assembly wrappers.
+
+Key integrations include:
+
+* **SDSF**: `ADDRESS SDSF` reads the system log (`ISFLOG`), inspects active jobs and output queues (`ISFEXEC`), and issues operator console commands (`ISFSLASH`).
+* **TSO/E**: `ADDRESS TSO` executes TSO/E commands, dynamic allocation, and utility programs directly in the current address space.
+* **Subsystem interfaces**: Subsystem tools expose native REXX host command environments that return tabular data in stem variables.
+
+`go-rexx` allows Go applications to drive these z/OS services through in-memory REXX execs. Go passes input variables into REXX and receives result strings and stem arrays back in Go memory.
+
 ## Requirements
 
 Go 1.27 or later on z/OS. The AMODE 31 call shim and the register handling
