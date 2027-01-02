@@ -293,4 +293,6 @@ subroutine.
 * `internal/zsys`: 31 bit load, call, allocation, and EBCDIC helpers.
 * `cmd/experiment`: probe program used on pok56.
 * `cmd/syslog`: prints the newest SYSLOG lines; takes the line count as an argument.
+* `cmd/console`: issues a z/OS console command through SDSF and prints the response.
+* `cmd/killharder`: terminates stubborn or ghosted z/OS UNIX processes via SDSF CANCEL/FORCE.
 * `DESIGN.md`: full design and IBM documentation notes.
